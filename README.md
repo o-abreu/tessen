@@ -97,9 +97,9 @@ should][33].
 ### Stable Release
 
 ```
-curl -LO https://git.sr.ht/~ayushnix/tessen/refs/download/v2.2.3/tessen-2.2.3.tar.gz
-tar xvzf tessen-2.2.3.tar.gz
-cd tessen-2.2.3/
+curl -LO https://git.sr.ht/~ayushnix/tessen/refs/download/v2.3.0/tessen-2.3.0.tar.gz
+tar xvzf tessen-2.3.0.tar.gz
+cd tessen-2.3.0/
 sudo make install
 ```
 
