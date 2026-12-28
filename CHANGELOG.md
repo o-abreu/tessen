@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.0] - 2026-12-27
+
+### Added
+
+- *passage* backend support: tessen now detects `passage` (the age-based pass
+  fork) during backend auto-detection, lists its `*.age` files under
+  `PASSAGE_DIR` (default `$HOME/.passage/store`), and calls `passage show` /
+  `passage otp` (the same interfaces as `pass`)
+- the `-p`/`--pass` option and the `pass_backend` config key now also accept
+  the **path to a backend executable** (for example
+  `tessen -p /usr/local/bin/passage`), useful for wrapped or non-PATH
+  installs; the executable is dispatched by its basename, so the flag shapes
+  stay correct
+- detection order is unchanged for existing users: `pass`, then `gopass`,
+  then `passage` — a `pass`-only environment behaves exactly as before
+
+### Changed
+
+- help text, man page and README updated for the passage backend and the
+  executable path option
+
 ## [2.2.3] - 2024-03-05
 
 ### Fixed
