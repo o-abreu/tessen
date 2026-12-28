@@ -4,14 +4,14 @@
 #
 # vim: set expandtab ts=2 sw=2 sts=2:
 #
-# tessen - a data selection interface for pass and gopass on Wayland
+# tessen - a data selection interface for pass, gopass and passage on Wayland
 # ------------------------------------------------------------------------------
 
 # don't leak password data if debug mode is enabled
 #set +x
 
 # GLOBAL VARIABLES
-declare _PASS_BACKEND _DMENU_BACKEND _TSN_ACTION _TSN_CONFIG
+declare _PASS_BACKEND _PASS_BACKEND_EXE _DMENU_BACKEND _TSN_ACTION _TSN_CONFIG
 declare -a _DMENU_BACKEND_OPTS _TMP_TOFI_OPTS _TMP_ROFI_OPTS _TMP_WOFI_OPTS
 declare -a _TMP_FUZZEL_OPTS _TMP_YOFI_OPTS
 declare _TSN_USERKEY _TSN_URLKEY _TSN_AUTOKEY _TSN_WEB_BROWSER _TSN_OTP _TSN_NOTIFY
@@ -36,18 +36,27 @@ declare -A _TSN_PASSDATA
 
 # FIRST MENU: generate a list of pass files, let the user select one
 get_pass_files() {
-  local tmp_prefix="${PASSWORD_STORE_DIR:-$HOME/.password-store}"
+  # pass keeps encrypted files as '.gpg' under PASSWORD_STORE_DIR, while
+  # passage keeps '.age' files under PASSAGE_DIR
+  if [[ $_PASS_BACKEND == "passage" ]]; then
+    local tmp_prefix="${PASSAGE_DIR:-$HOME/.passage/store}"
+    local tmp_suffix=".age"
+  else
+    local tmp_prefix="${PASSWORD_STORE_DIR:-$HOME/.password-store}"
+    local tmp_suffix=".gpg"
+  fi
   if ! [[ -d $tmp_prefix ]]; then
     _die "password store directory not found"
   fi
 
   local -a tmp_pass_files
-  # temporarily enable globbing, get the list of all gpg files recursively,
-  # remove PASSWORD_STORE_DIR from the file names, and remove the '.gpg' suffix
+  # temporarily enable globbing, get the list of all encrypted files
+  # recursively, remove the store directory from the file names, and remove
+  # the file suffix
   shopt -s nullglob globstar
-  tmp_pass_files=("$tmp_prefix"/**/*.gpg)
+  tmp_pass_files=("$tmp_prefix"/**/*"$tmp_suffix")
   tmp_pass_files=("${tmp_pass_files[@]#"$tmp_prefix"/}")
-  tmp_pass_files=("${tmp_pass_files[@]%.gpg}")
+  tmp_pass_files=("${tmp_pass_files[@]%$tmp_suffix}")
   shopt -u nullglob globstar
 
   _TSN_PASSFILE="$(printf "%s\n" "${tmp_pass_files[@]}" \
@@ -56,11 +65,11 @@ get_pass_files() {
 
   # instead of searching through the tmp_pass_files array for valid selection,
   # we check if the corresponding file is present
-  if ! [[ -f "$tmp_prefix/$_TSN_PASSFILE".gpg ]]; then
+  if ! [[ -f "$tmp_prefix/$_TSN_PASSFILE"$tmp_suffix ]]; then
     _die
   fi
 
-  unset -v tmp_pass_files tmp_prefix
+  unset -v tmp_pass_files tmp_prefix tmp_suffix
 }
 
 # FIRST MENU: generate a list of gopass files, let the user select one
@@ -68,7 +77,7 @@ get_gopass_files() {
   local file
   local -i ctr=0
   local -a tmp_gopass_files
-  mapfile -t tmp_gopass_files < <(gopass ls -f)
+  mapfile -t tmp_gopass_files < <("$pass_exe" ls -f)
 
   _TSN_PASSFILE="$(printf "%s\n" "${tmp_gopass_files[@]}" \
     | "$_DMENU_BACKEND" "${_DMENU_BACKEND_OPTS[@]}")"
@@ -97,16 +106,17 @@ get_pass_data() {
   local -a passdata
   local keyval_regex otp_regex idx key val
 
-  if [[ $_PASS_BACKEND == "pass" ]]; then
-    mapfile -t passdata < <(pass show "$_TSN_PASSFILE" 2> /dev/null)
-    if [[ ${#passdata[@]} -eq 0 ]]; then
-      _die "the selected file is empty"
-    fi
-  elif [[ $_PASS_BACKEND == "gopass" ]]; then
+  if [[ $_PASS_BACKEND == "gopass" ]]; then
     # the output from gopass show -n -f that prints the first line and the
     # newline before EOF doesn't use file descriptors but is printed only when
     # the output is detected to be a terminal ... weird
-    mapfile -t passdata < <(gopass show -n -f "$_TSN_PASSFILE" 2> /dev/null)
+    mapfile -t passdata < <("$pass_exe" show -n -f "$_TSN_PASSFILE" 2> /dev/null)
+    if [[ ${#passdata[@]} -eq 0 ]]; then
+      _die "the selected file is empty"
+    fi
+  else
+    # pass and passage share the same 'show' interface
+    mapfile -t passdata < <("$pass_exe" show "$_TSN_PASSFILE" 2> /dev/null)
     if [[ ${#passdata[@]} -eq 0 ]]; then
       _die "the selected file is empty"
     fi
@@ -310,14 +320,15 @@ key_action() {
 key_otp() {
   local tmp_otp
 
-  if [[ $_PASS_BACKEND == "pass" ]] && ! pass otp -h > /dev/null 2>&1; then
+  if [[ $_PASS_BACKEND != "gopass" ]] && ! "$pass_exe" otp -h > /dev/null 2>&1; then
     _die "pass-otp is not installed"
   fi
 
-  if [[ $_PASS_BACKEND == "pass" ]]; then
-    tmp_otp="$(pass otp "$_TSN_PASSFILE")"
-  elif [[ $_PASS_BACKEND == "gopass" ]]; then
-    tmp_otp="$(gopass otp -o "$_TSN_PASSFILE")"
+  if [[ $_PASS_BACKEND == "gopass" ]]; then
+    tmp_otp="$("$pass_exe" otp -o "$_TSN_PASSFILE")"
+  else
+    # pass and passage share the same 'otp' interface
+    tmp_otp="$("$pass_exe" otp "$_TSN_PASSFILE")"
   fi
 
   if ! [[ $tmp_otp =~ ^[[:digit:]]+$ ]]; then
@@ -431,13 +442,29 @@ are_digits() {
 }
 
 validate_pass_backend() {
-  if ! is_installed "$1"; then
-    _die "please install a valid password store backend: pass | gopass"
-  fi
-  if [[ $1 == "pass" ]] || [[ $1 == "gopass" ]]; then
-    _PASS_BACKEND="$1"
+  if [[ $1 == */* ]]; then
+    # a path to the backend executable, e.g. $HOME/.local/bin/passage
+    if ! [[ -x $1 ]]; then
+      _die "backend executable not found or not executable: $1"
+    fi
+    case "${1##*/}" in
+      pass | gopass | passage)
+        _PASS_BACKEND="${1##*/}"
+        _PASS_BACKEND_EXE="$1"
+        ;;
+      *)
+        _die "unsupported password store backend executable: $1 (expected pass, gopass or passage)"
+        ;;
+    esac
+  elif is_installed "$1"; then
+    case "$1" in
+      pass | gopass | passage) _PASS_BACKEND="$1" ;;
+      *)
+        _die "please specify a valid password store backend: pass | gopass | passage | /path/to/backend"
+        ;;
+    esac
   else
-    _die "please specify a valid password store backend: pass | gopass"
+    _die "please specify a valid password store backend: pass | gopass | passage | /path/to/backend"
   fi
 }
 
@@ -528,7 +555,7 @@ validate_action() {
 }
 
 find_pass_backend() {
-  local -a tmp_pass_arr=('pass' 'gopass')
+  local -a tmp_pass_arr=('pass' 'gopass' 'passage')
   local idx
 
   for idx in "${tmp_pass_arr[@]}"; do
@@ -538,7 +565,7 @@ find_pass_backend() {
     fi
   done
   if [[ -z $_PASS_BACKEND ]]; then
-    _die "please install a valid password store backend: pass | gopass"
+    _die "please install a valid password store backend: pass | gopass | passage"
   fi
 
   unset -v idx tmp_pass_arr
@@ -584,7 +611,7 @@ print_help() {
   local prog="tessen"
 
   printf "%s" "\
-$prog - autotype and copy data from password-store and gopass on wayland
+$prog - autotype and copy data from password-store, gopass and passage on wayland
 
 usage: $prog [options]
 
@@ -592,13 +619,16 @@ usage: $prog [options]
                                 file in \$XDG_CONFIG_HOME/tessen/config, and either
                                 autotype OR copy data
   $prog -p gopass              use gopass as the pass backend
+  $prog -p passage              use passage as the pass backend
+  $prog -p /path/to/passage     use a specific backend executable
   $prog -d fuzzel              use fuzzel as the dmenu backend
   $prog -d fuzzel -a autotype  use fuzzel and always autotype data
   $prog -d fuzzel -a copy      use fuzzel and always copy data
   $prog -d fuzzel -a both      use fuzzel and always autotype AND copy data
   $prog -c \$HOME/tsncfg        specify a custom location for the $prog config file
 
-  -p, --pass, --pass=         choose either 'pass' or 'gopass'
+  -p, --pass, --pass=         choose 'pass', 'gopass' or 'passage', or give
+                              the path to one of their executables
   -d, --dmenu, --dmenu=       specify a dmenu backend - 'fuzzel', 'tofi',
                               'bemenu', 'yofi', 'wofi', 'rofi', and 'dmenu' are supported
   -a, --action, --action=     choose either 'autotype', 'copy', or 'both'
@@ -684,7 +714,7 @@ parse_config() {
 }
 
 main() {
-  local -r tsn_version="2.2.3"
+  local -r tsn_version="2.3.0"
   # parse arguments because they have the highest priority
   # make the values supplied to -p, -d, and -a as readonly
   local _opt
@@ -693,7 +723,7 @@ main() {
     case "$_opt" in
       -p | --pass)
         if [[ $# -lt 2 ]]; then
-          _die "please specify a valid password store backend: pass | gopass"
+          _die "please specify a valid password store backend: pass | gopass | passage | /path/to/backend"
         fi
         validate_pass_backend "$2"
         readonly _PASS_BACKEND
@@ -701,7 +731,7 @@ main() {
         ;;
       --pass=*)
         if [[ -z ${_opt##--pass=} ]]; then
-          _die "please specify a valid password store backend: pass | gopass"
+          _die "please specify a valid password store backend: pass | gopass | passage | /path/to/backend"
         fi
         validate_pass_backend "${_opt##--pass=}"
         readonly _PASS_BACKEND
@@ -805,6 +835,10 @@ main() {
     find_pass_backend
     readonly _PASS_BACKEND
   fi
+  # the executable to invoke: the full path given via -p/--pass or the
+  # backend name looked up on PATH
+  pass_exe="${_PASS_BACKEND_EXE:-$_PASS_BACKEND}"
+  readonly pass_exe
   if [[ -z $_DMENU_BACKEND ]]; then
     find_dmenu_backend
     validate_dmenu_backend "$_DMENU_BACKEND"
@@ -816,10 +850,11 @@ main() {
   fi
 
   trap '_clear' EXIT TERM INT
-  if [[ $_PASS_BACKEND == "pass" ]]; then
-    get_pass_files
-  elif [[ $_PASS_BACKEND == "gopass" ]]; then
+  if [[ $_PASS_BACKEND == "gopass" ]]; then
     get_gopass_files
+  else
+    # pass and passage share the same on-disk store layout
+    get_pass_files
   fi
   get_pass_data
   if [[ $_EXIT_STATUS -ge 10 ]]; then

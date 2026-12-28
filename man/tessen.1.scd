@@ -2,7 +2,7 @@ tessen(1)
 
 # NAME
 
-tessen - autotype and copy *pass*(1) and *gopass*(1) data on wayland
+tessen - autotype and copy *pass*(1), *gopass*(1) and *passage*(1) data on wayland
 
 # SYNOPSIS
 
@@ -21,7 +21,8 @@ window managers and desktop environments based on X.Org/X11.
 The options understood by tessen are:
 
 *-p*, *--pass*, *--pass=*[pass backend]
-	specify either *pass* or *gopass*
+	specify *pass*, *gopass* or *passage*, or the path to one of their
+	executables (for example: */usr/local/bin/passage*)
 
 *-d*, *--dmenu*, *--dmenu=*[dmenu backend]
 	specify a dmenu backend - the list of recognized backends are *fuzzel*,
@@ -41,13 +42,17 @@ The options understood by tessen are:
 
 ## DEFAULT BEHAVIOR
 
-If a pass backend is not specified, tessen tries to find either one of *pass*(1)
-or *gopass*(1) in the order mentioned here.
+If a pass backend is not specified, tessen tries to find one of *pass*(1),
+*gopass*(1) or *passage*(1) in the order mentioned here.
 
 tessen assumes that the data organization format is the same as mentioned on
 the home page of password store, when using *pass*(1) and *gopass*(1)
 
 https://www.passwordstore.org/#organization
+
+when using *passage*(1), encrypted files are looked up as '.age' files under
+*PASSAGE_DIR* (default '$HOME/.passage/store') instead of '.gpg' files under
+*PASSWORD_STORE_DIR*
 
 The first line should always have the password, and nothing else. All other
 lines may have key-value pairs like 'key1: value1' or an *otpauth://* format
@@ -95,13 +100,14 @@ tessen depends on
 - *bash*(1)
 - at least one wayland native dmenu backend - *fuzzel*(1), *tofi*(1),
   *bemenu*(1), *wofi*(1), *rofi*(1), *dmenu*
-- at least one pass backend - either *pass*(1) or *gopass*(1)
+- at least one pass backend - either *pass*(1), *gopass*(1) or *passage*(1)
 - *wtype*(1) (if you want to autotype data)
 - *wl-clipboard*(1) (if you want to copy and paste data)
 - *scdoc*(1) (optional, to build this man page)
 - *libnotify* (optional, to use *notify-send*(1) for showing notifications about
   copied data and the timeout for clearing the clipboard)
-- *pass-otp*(1) (optional, to generate HOTP/TOTP when using *pass*(1))
+- *pass-otp*(1) (optional, to generate HOTP/TOTP when using *pass*(1) or
+  *passage*(1))
 - *xdg-utils* (optional, if you want to use *xdg-open*(1) to open URLs)
 
 ## ADDITIONAL FEATURES
@@ -117,7 +123,7 @@ tessen. The 'url' key can be modified using the 'urlkey' variable in the
 *tessen*(5) config file.
 
 The *otpauth://* format is supported and used if *pass-otp*(1) is installed when
-using *pass*(1). *gopass*(1) supports this feature natively.
+using *pass*(1) or *passage*(1). *gopass*(1) supports this feature natively.
 
 A value for the 'autotype' key can be specified in password files for custom
 autotype behavior which overrides the default behavior of autotyping the
